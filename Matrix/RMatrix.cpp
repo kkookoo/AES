@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "../NumberTheory/GF_256.cpp"
 
 #define MAX_SIZE 10
 #define NEARLY_ZERO 1e-10 // 10^(-10)보다 작은 절대값은 0으로 간주
@@ -179,6 +180,75 @@ Matrix Matrix_Inverse(Matrix A) {
         }
     }
 
+    return InvA;
+}
+
+// GF(2^8)에서 역행렬 구하기. Matrix의 입력 원소는 0~255 정수여야 한다.
+// 실패하면 row와 col이 0인 행렬을 반환한다.
+Matrix GF256_Matrix_Inverse(Matrix A) {
+    Matrix InvA = {};
+
+    if (A.row <= 0 || A.row > MAX_SIZE / 2 || A.col != A.row) {
+        printf("(GF256_Matrix_Inverse) Matrix Size Error!\n");
+        return InvA;
+    }
+
+    // AA = [A|I]
+    Matrix AA;
+    AA.row = A.row;
+    AA.col = A.col * 2;
+    for (int i = 0; i < A.row; i++) {
+        for (int j = 0; j < A.col; j++) {
+            double value = A.M[i][j];
+            if (!(value >= 0 && value <= 255) ||
+                value != static_cast<byte>(value)) {
+                printf("(GF256_Matrix_Inverse) Elements Must Be Integers In 0..255\n");
+                return InvA;
+            }
+            AA.M[i][j] = static_cast<byte>(value);
+            AA.M[i][A.col + j] = (i == j) ? 1 : 0;
+        }
+    }
+
+    for (int j = 0; j < A.col; j++) {
+        int pivot_row = -1;
+        for (int i = j; i < A.row; i++) {
+            if (AA.M[i][j] != 0) {
+                pivot_row = i;
+                break;
+            }
+        }
+        if (pivot_row == -1) {
+            printf("(GF256_Matrix_Inverse) Not Invertible Matrix\n");
+            return InvA;
+        }
+
+        if (pivot_row != j) {
+            Mat_Exchange_Row(AA, j, pivot_row);
+        }
+
+        byte pivot_inv = GF256_inv(AA.M[j][j]); // 역원 계산
+        for (int k = 0; k < AA.col; k++) {
+            AA.M[j][k] = GF256_mul(AA.M[j][k], pivot_inv); // 피벗이 있는 j행 전체에 피벗의 역원을 곱해서, 피벗을 1로 만듦
+        }
+
+        for (int i = 0; i < A.row; i++) {
+            if (i != j) {
+                byte factor = AA.M[i][j];
+                for (int k = 0; k < AA.col; k++) {
+                    AA.M[i][k] ^= GF256_mul(factor, AA.M[j][k]); // 피벗 행의 상수배를 i행에 더해서, AA,M[i][j]를 0으로 만듦
+                }
+            }
+        }
+    }
+
+    InvA.row = A.row;
+    InvA.col = A.col;
+    for (int i = 0; i < A.row; i++) {
+        for (int j = 0; j < A.col; j++) {
+            InvA.M[i][j] = AA.M[i][A.col + j];
+        }
+    }
     return InvA;
 }
 
