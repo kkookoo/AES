@@ -99,11 +99,74 @@ void AES_ECB_Enc_File(const char* filePT, byte key[16], const char* fileCT) {
     fclose(fdst);
 }
 
-// void AES_ECB_Dec_File(...) ==> 각자 해보자
+// void AES_ECB_Dec_File(...) ==> 각자 해보자 
+void AES_ECB_Dec_File(const char* fileCT, byte key[16], const char* filePT) {
+    FILE* fsrc = fopen(fileCT, "rb");
+    if (!fsrc) {
+        printf("Source file error.\n");
+        return;
+    }
+    FILE* fdst = fopen(filePT, "wb");
+    if (!fdst) {
+        printf("Destination file error.\n");
+        fclose(fsrc);
+        return;
+    }
+
+    // 입력파일(암호파일 fileCT) 크기가 16바이트 배수인지 확인
+    size_t fileCT_size;
+    fseek(fsrc, 0, SEEK_END);
+    fileCT_size = ftell(fsrc);
+    if (fileCT_size % 16 != 0) {
+        printf("Ciphertext file size is not a multiple of 16 bytes: %s\n", fileCT);
+        fclose(fsrc);
+        fclose(fdst);
+        return;
+    }
+
+    fseek(fsrc, 0, SEEK_SET); // 파일 처음으로 이동 (SEEK_SET : 파일의 시작 지점)
+
+    u32 rk[11][4];
+    AES32_Dec_KeySchedule(key, rk);
+
+    byte buffer[16];
+    byte pt[16];
+
+    // 전체 길이 없이 Enc처럼 16바이트씩 앞에서부터 읽으면, 언제 패딩이 나오는지 모름
+    int total_blocks = fileCT_size / 16;
+    for (int i = 0; i < total_blocks - 1; i++) { // 패딩한 부분까지 출력하려면 - 1 없애고, 아래 마지막 블록 코드 제거
+        fread(buffer, 1, sizeof(buffer), fsrc);
+        AES32_EqDecrypt(buffer, rk, pt);
+        fwrite(pt, 1, 16, fdst);
+    }
+
+    // 마지막 블록의 복호화 (패딩이 포함되어 있음)
+    size_t bytesRead; // size_t = unsigned long long
+    // for문에서 파일포인터를 마지막 블록의 시작 위치로 옮겨 놓음
+    bytesRead = fread(buffer, 1, sizeof(buffer), fsrc);
+    AES32_EqDecrypt(buffer, rk, pt);
+
+    // 마지막 블록에서 패딩을 제외한 길이 구하기
+    int unpadded_len;
+    unpadded_len = 15;
+    for (int i = 15; i > 0; i--) {
+        if (pt[i] != 0x00) break;
+        unpadded_len--;
+    }
+    if (pt[unpadded_len] != 0x80) {
+        printf("Padding error: 0x80 not found.\n");
+        unpadded_len = -1;
+    }
+    fwrite(pt, 1, unpadded_len, fdst);
+
+    fclose(fsrc);
+    fclose(fdst);
+}
 
 void File_ECB_test() {
     const char* pt_file = "PT-ECB.bin";
     const char* ct_file = "CT-ECB.bin";
+    const char* dec_pt_file = "Dec-PT-ECB.bin";
     
     byte key[16];
     for(int i = 0; i < 16; i++) key[i] = (byte)i;
@@ -112,6 +175,9 @@ void File_ECB_test() {
     AES_ECB_Enc_File(pt_file, key, ct_file);
     printf("Ciphertext File: %s\n", ct_file);
     print_file_contents(ct_file);
+    AES_ECB_Dec_File(ct_file, key, dec_pt_file);
+    printf("Plaintext File: %s\n", dec_pt_file);
+    print_file_contents(dec_pt_file);
 }
 
 int main() {

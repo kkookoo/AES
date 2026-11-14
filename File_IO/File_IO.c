@@ -48,6 +48,7 @@ void file_copy(const char* src, const char* dst) {
     FILE* fdst = fopen(dst, "wb");
     if (!fdst) {
         printf("Destination file error\n");
+        fclose(fsrc);
         return;
     }
 
@@ -92,6 +93,44 @@ void file_io_test()
     file_copy(file, dest_file);
 }
 
+// unpadding 함수 ==> 각자 구현하기
+void data_unpadding(const byte* input, size_t input_bytes, byte** output, size_t* output_bytes) {
+    // 입력된 데이터의 길이가 0이거나 16의 배수가 아닐 경우 오류를 출력하고 NULL을 반환
+    if ((input_bytes == 0) || (input_bytes % 16 != 0)) {
+        printf("Invalid padded data length\n");
+        *output = NULL;
+        *output_bytes = 0;
+        return;
+    }
+    // 패딩된 데이터의 마지막 바이트로부터 0x00이 아닌 바이트를 찾을 때까지 반복
+    // 예상되는 출력 바이트 수를 조정하여 unpadded_len에 저장
+    size_t unpadded_len = input_bytes;
+    while ((unpadded_len > 0) && (input[unpadded_len - 1] == 0x00)) {
+        unpadded_len--;
+    }
+    // 패딩된 데이터의 마지막 바이트가 0x80인 경우, 이를 제거하여 원래의 데이터 길이를 얻음
+    // 만약 0x80이 아닌 경우, 패딩 형식이 잘못되었다고 판단하고 오류를 출력
+    if ((unpadded_len > 0) && (input[unpadded_len - 1] == 0x80)) {
+        unpadded_len--;
+    }
+    else {
+        printf("Invalid padding format\n");
+        *output = NULL;
+        *output_bytes = 0;
+        return;
+    }
+    // 패딩을 제거한 데이터를 저장할 메모리를 동적으로 할당하고 계산된 길이만큼 데이터를 복사
+    *output = (byte*)malloc(unpadded_len);
+    if (!*output) {
+        printf("malloc error\n");
+        *output_bytes = 0;
+        return;
+    }
+    memcpy(*output, input, unpadded_len);
+    *output_bytes = unpadded_len;
+    // free() 메모리 해제는 data_unpadding() 함수를 호출한 곳 마지막에 함
+}
+
 void padding_example() {
     const byte input1[] = "0123456789abcdef";
     byte input2[32];
@@ -115,12 +154,32 @@ void padding_example() {
         printf("%02x ", padded2[i]);
     }
     printf("\n");
+
+    // unpadding
+    byte* unpadded1 = NULL;
+    byte* unpadded2 = NULL;
+    size_t unpadded_bytes1, unpadded_bytes2;
+    data_unpadding(padded1, out_bytes1, &unpadded1, &unpadded_bytes1);
+    data_unpadding(padded2, out_bytes2, &unpadded2, &unpadded_bytes2);
+
+    printf("unpadded1 = ");
+    for (size_t i = 0; i < unpadded_bytes1; i++) {
+        printf("%02x ", unpadded1[i]);
+    }
+    printf("\n");
+
+    printf("unpadded2 = ");
+    for (size_t i = 0; i < unpadded_bytes2; i++) {
+        printf("%02x ", unpadded2[i]);
+    }
+    printf("\n");
     
     free(padded1);
     free(padded2);
-}
 
-// unpadding 함수 ==> 각자 구현하기 (이거 해보기!)
+    free(unpadded1);
+    free(unpadded2);
+}
 
 int main() {
     // file_io_test();
