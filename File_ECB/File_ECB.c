@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "AES32.h"
+#include "HexByte.h"
 
 typedef unsigned char byte;
 
@@ -163,6 +164,131 @@ void AES_ECB_Dec_File(const char* fileCT, byte key[16], const char* filePT) {
     fclose(fdst);
 }
 
+void AES_CBC_Enc_File(const char* filePT, byte key[16], byte IV[16], const char* fileCT) {
+    FILE* fsrc = fopen(filePT, "rb");
+    if (!fsrc) {
+        fprintf(stderr, "Failed to open source file: %s\n", filePT);
+        return;
+    }
+    FILE* fdst = fopen(fileCT, "wb");
+    if (!fdst) {
+        fprintf(stderr, "Failed to open destination file: %s\n", fileCT);
+        fclose(fsrc);
+        return;
+    }
+
+    size_t bytesRead; // size_t (unsigned long long)
+    int flag_padded = 0; // 패딩을 확인하는 플래그 (0: 패딩됨, 1: 패딩안됨)
+
+    u32 rk[11][4]; // 라운드키
+    AES32_Enc_KeySchedule(key, rk); //AES32 키스케줄
+
+    byte buffer[16]; // 한 블록 평문
+    byte ct[16]; // 한 블록 암호문
+    byte prev_ct[16]; // 이전 블록 암호문 (CBC 모드에서 필요)
+
+    copy_b_array(IV, 16, prev_ct); // 초기화 벡터(IV)를 이전 블록 암호문으로 설정
+
+    while ((bytesRead = fread(buffer, 1, sizeof(buffer), fsrc)) > 0) {
+        if (bytesRead < 16) { // 패딩이 필요한 경우
+            buffer[bytesRead] = 0x80; // Append '1' bit (0x80)
+            memset(buffer + bytesRead + 1, 0x00, 16 - bytesRead - 1); // Append 0s
+            flag_padded = 1; // 패딩이 추가되었음을 표시
+        }
+        // 현재 블록에 대해서 AES32 암호화 수행
+        xor_b_array(buffer, 16, prev_ct); // CBC 모드 : 평문 블록 XOR 이전 암호문 블록
+        AES32_Encrypt(buffer, rk, ct);
+        fwrite(ct, 1, 16, fdst);
+        copy_b_array(ct, 16, prev_ct); // 현재 암호문 블록을 이전 암호문 블록으로 저장
+    }
+    if (!flag_padded) {
+        // 아직 패딩되지 않은 경우 (파일크기가 블록 크기의 배수인 경우) -> 패딩 블록 추가
+        buffer[0] = 0x80; // Append '1' bit (0x80)
+        memset(buffer + 1, 0x00, 15); // Append 0s
+        // 마지막 블록의 AES32 암호화 수행
+        xor_b_array(buffer, 16, prev_ct); // CBC 모드: 평문 블록 XOR 이전 암호문 블록
+        AES32_Encrypt(buffer, rk, ct);
+        fwrite(ct, 1, 16, fdst);
+    }
+    fclose(fsrc);
+    fclose(fdst);
+}
+ 
+void AES_CBC_Dec_File(const char* fileCT, byte key[16], byte IV[16], const char* filePT) {
+    FILE* fsrc = fopen(fileCT, "rb");
+    if (!fsrc) {
+        fprintf(stderr, "Failed to open source file: %s\n", filePT);
+        return;
+    }
+    FILE* fdst = fopen(filePT, "wb");
+    if (!fdst) {
+        fprintf(stderr, "Failed to open destination file: %s\n", filePT);
+        fclose(fsrc);
+        return;
+    }
+
+    // 입력파일(암호파일) 크기가 16바이트 배수인지 확인 (아니면 오류임)
+    size_t fileCT_size;
+    fseek(fsrc, 0, SEEK_END);
+    fileCT_size = ftell(fsrc);
+    if (fileCT_size % 16 != 0) {
+        fprintf(stderr, "Ciphertext file size is not a multiple of 16 bytes: %s\n", fileCT);
+        fclose(fsrc);
+        fclose(fdst);
+        return;
+    }
+
+    fseek(fsrc, 0, SEEK_SET); // 파일 포인터를 처음으로 이동 (SEEK_SET : 파일의 시작 지점)
+
+    u32 rk[11][4];
+    AES32_Dec_KeySchedule(key, rk); // AES32 키스케줄
+
+    byte buffer[16]; // 한 블록 평문
+    byte pt[16]; // 한 블록 암호문
+    byte prev_ct[16]; // 이전 블록 암호문
+
+    copy_b_array(IV, 16, prev_ct); // 초기화 벡터(IV)를 이전 블록 암호문으로 설정
+
+    int total_blocks = fileCT_size / 16;
+    for (int i = 0; i < total_blocks - 1; i++) {
+        // 마지막 블록을 제외한 모든 블록을 복호화
+        fread(buffer, 1, sizeof(buffer), fsrc);
+        AES32_EqDecrypt(buffer, rk, pt); // 32비트 고속구현의 복호화 함수
+        xor_b_array(pt, 16, prev_ct); // CBC 모드: 복호화된 블록 XOR 이전 암호문 블록
+        copy_b_array(buffer, 16, prev_ct); // 현재 암호문 블록을 이전 암호문 블록으로
+        fwrite(pt, 1, 16, fdst);
+    }
+
+    // 마지막 블록의 복호화 (패딩이 포함되어 있음)
+    size_t bytesRead; // size_t = unsigned long long
+    bytesRead = fread(buffer, 1, sizeof(buffer), fsrc);
+    if (bytesRead < 16) {
+        // 앞에서 파일 크기를 확인했기 때문에 이런 경우는 발생하지 않음
+        fprintf(stderr, "Ciphertext file size is not a multiple of 16 bytes: %s\n", fileCT);
+        fclose(fsrc);
+        fclose(fdst);
+        return;
+    }
+    AES32_EqDecrypt(buffer, rk, pt);
+    xor_b_array(pt, 16, prev_ct); // CBC 모드: 복호화된 블록 XOR 이전 암호문 블록
+
+    // 마지막 블록에서 패딩을 제외한 길이 구하기
+    int unpadded_len;
+    unpadded_len = 15;
+    for (int i = 15; i > 0; i--) {
+        if (pt[i] != 0x00) break;
+        unpadded_len--;
+    }
+    if (pt[unpadded_len] != 0x80) {
+        printf("Padding error: 0x80 not found.\n");
+        unpadded_len = -1;
+    }
+    fwrite(pt, 1, unpadded_len, fdst);
+
+    fclose(fsrc);
+    fclose(fdst);
+}
+
 void File_ECB_test() {
     const char* pt_file = "PT-ECB.bin";
     const char* ct_file = "CT-ECB.bin";
@@ -176,10 +302,40 @@ void File_ECB_test() {
     printf("Ciphertext File: %s\n", ct_file);
     print_file_contents(ct_file);
     AES_ECB_Dec_File(ct_file, key, dec_pt_file);
-    printf("Plaintext File: %s\n", dec_pt_file);
+    printf("Dec Plaintext File: %s\n", dec_pt_file);
     print_file_contents(dec_pt_file);
 }
 
+void File_CBC_test() {
+    const char* pt_file = "PT-CBC.bin";
+    const char* ct_file = "CT-CBC.bin";
+    const char* dec_pt_file = "Dec-PT-CBC.bin";
+
+    const char* hex_key = "0700d603a1c514e46b6191ba430a3a0c";
+    const char* hex_iv = "aad1583cd91365e3bb2f0c3430d065bb";
+
+    byte key[16];
+    byte IV[16];
+    Hex2Array(hex_key, 32, key);
+    Hex2Array(hex_iv, 32, IV);
+
+    printf("AES CBC Encrypt...\n");
+    AES_CBC_Enc_File(pt_file, key, IV, ct_file);
+
+    printf("AES CBC Decrypt...\n");
+    AES_CBC_Dec_File(ct_file, key, IV, dec_pt_file);
+
+    printf("Plaintext File: %s\n", pt_file);
+    print_file_contents(pt_file);
+    printf("Ciphertext File: %s\n", ct_file);
+    print_file_contents(ct_file);
+    printf("Dec Plaintext File: %s\n", dec_pt_file);
+    print_file_contents(dec_pt_file);
+
+    compare_file(pt_file, dec_pt_file);
+}
+
 int main() {
-    File_ECB_test();
+    // File_ECB_test();
+    File_CBC_test();
 }
