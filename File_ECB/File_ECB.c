@@ -51,8 +51,7 @@ void print_file_contents(const char* path) {
     fclose(f);
 }
 
-void print_file_contents_test()
-{
+void print_file_contents_test() {
     print_file_contents("NIST-AES-testvector.txt");
 }
 
