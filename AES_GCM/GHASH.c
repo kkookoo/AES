@@ -95,7 +95,47 @@ void GHASH_ver0(byte msg[], int num_blocks, byte H[16], byte tag[16]) {
     for (int i = 0; i < 16; i++) tag[i] = out[i];
 }
 
-// 여기서부터 28분 34초
+// HT[], R0[], R1[] 테이블을 이용한 GF(2^128) 곱셈
+// p(x) = p0 + p1*x + ... + p127*x^127
+//      = P[0] + P[1]*x^8 + ... + P[15]*x^120
+// H(x)*p(x) = H(x)*P[0] + H(x)*P[1]*x^8 + ... + H(x)*P[15]*x^120
+//           = HT[P[0]][] + HT[P[1]][]*x^8 + ... + HT[P[15]][]*x^120
+//
+// H(x)*P[15]*x^8
+// (H(x)*P[14] + H(x)*P[15]*x^8) * x^8
+// ...
+// H(x)*P[0] + (...)*x^8
+void GF128_Hmul(byte state[16], byte HT[256][16], byte R0[256], byte R1[256]) {
+    byte temp;
+    byte W[16] = { 0, }; // 결과 저장용
+    for (int i = 0; i < 15; i++) { // P[15], P[14], ... , P[1]
+        temp = state[15 - i]; // 15, 14, ... , 1
+        xor_b_array(W, 16, HT[temp]); // H(x)*temp = HT[temp][]
+        // *x^8
+        temp = W[15];
+        for (int j = 15; j > 0; j--) W[j] = W[j - 1];
+        W[0] = R0[temp];
+        W[1] ^= R1[temp]; // W[1]에 P[0]이 들어있음 => xor 필요
+    }
+    // H(x)*P[0]
+    temp = state[0];
+    for (int j = 0; j < 16; j++) state[j] = W[j] ^ HT[temp][j];
+}
+
+// GHASH: HT 테이블을 이용한 구현
+void GHASH(byte msg[], int num_blocks, byte HT[256][16], byte R0[256], byte R1[256], byte tag[16]) {
+    byte x[16];
+    byte out[16] = { 0, };
+
+    for (int i = 0; i < num_blocks; i++) {
+        for (int j = 0; j < 16; j++) x[j] = msg[i * 16 + j];
+        xor_b_array(out, 16, x); // out => out ^ x;
+        // GF128_mul(out, H); // out => out * H
+        GF128_Hmul(out, HT, R0, R1); // out ==> H * out 업데이트
+    }
+
+    for (int i = 0; i < 16; i++) tag[i] = out[i];
+}
 
 // 주어진 H(x)에 대하여 H(x)*q(x)의 곱을 계산하기 (q(x) : 7차 이하 다항식)
 void Make_GHASH_H_table(byte H[16], byte HT[256][16]) {
@@ -190,6 +230,13 @@ void GHASH_test() {
     // 예상 출력: GHASH Tag1 = 152ebc020406080a0c0e10121416181a
     printf("tag(corret) = 152ebc020406080a0c0e10121416181a\n");
     print_b_array(tag, 16, "tag");
+
+    byte HT[256][16];
+    byte tag2[16];
+
+    Make_GHASH_H_table(H, HT);
+    GHASH(Msg, 1, HT, R0, R1, tag2);
+    print_b_array(tag2, 16, "tag2");
 }
 
 void GHASH_R0R1_test() {
@@ -197,10 +244,10 @@ void GHASH_R0R1_test() {
     Make_GHASH_const_R0R1(R0, R1);
 }
 
-int main() 
-{
-    // GHASH_test();
-    GHASH_R0R1_test();
+// int main() 
+// {
+//     GHASH_test();
+//     // GHASH_R0R1_test();
 
-    return 0;
-}
+//     return 0;
+// }
