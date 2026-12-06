@@ -470,15 +470,15 @@ void MixCol_InvMixCol_test() {
         new_in[0], new_in[1], new_in[2], new_in[3]);
 }
 
-int main()
-{
-    // GF256_element();
-    // GF256_mul_test();
-    // order_inverse_test();
-    // Print_Sbox();
-    // Print_ISbox();
-    MC4_test();
-    MixCol_InvMixCol_test();
+// int main()
+// {
+//     // GF256_element();
+//     // GF256_mul_test();
+//     // order_inverse_test();
+//     Print_Sbox();
+//     Print_ISbox();
+//     // MC4_test();
+//     // MixCol_InvMixCol_test();
 
-    return 0;
-}
+//     return 0;
+// }
